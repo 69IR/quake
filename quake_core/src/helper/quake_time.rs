@@ -43,54 +43,75 @@ pub fn date_now() -> String {
 /// Date
 ///
 /// long time should be in first
+///
+/// A fragment that looks like a date but does not parse is left in the text as-is:
+/// filters are user input, and panicking on "2020-13-45" took the whole command down.
 pub fn string_date_to_unix(text: &str) -> String {
     let mut result = text.to_string();
     // for: 2021-08-20T06:32:28.214Z
     for caps in UTC_TIME_MS_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date_time = NaiveDateTime::parse_from_str(time, UTC_MS_FORMAT).unwrap();
+        let Ok(naive_date_time) = NaiveDateTime::parse_from_str(time, UTC_MS_FORMAT) else {
+            continue;
+        };
         result = result.replace(time, naive_date_time.timestamp().to_string().as_str());
     }
 
     // for: 2021-08-20T06:32:28Z
     for caps in UTC_TIME_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date_time = NaiveDateTime::parse_from_str(time, UTC_FORMAT).unwrap();
+        let Ok(naive_date_time) = NaiveDateTime::parse_from_str(time, UTC_FORMAT) else {
+            continue;
+        };
         result = result.replace(time, naive_date_time.timestamp().to_string().as_str());
     }
 
     // first for: 2021-08-20 06:32:28.537346
     for caps in RFC3339_NANO_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date_time = NaiveDateTime::parse_from_str(time, DATETIME_NANO_FORMAT).unwrap();
+        let Ok(naive_date_time) = NaiveDateTime::parse_from_str(time, DATETIME_NANO_FORMAT) else {
+            continue;
+        };
         result = result.replace(time, naive_date_time.timestamp().to_string().as_str());
     }
 
     for caps in ISO8601_DATE_TIME_ZONE_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date_time = DateTime::parse_from_str(time, DATETIME_ZONE_FORMAT).unwrap();
+        let Ok(naive_date_time) = DateTime::parse_from_str(time, DATETIME_ZONE_FORMAT) else {
+            continue;
+        };
         let timestamp = naive_date_time.timestamp();
         result = result.replace(time, timestamp.to_string().as_str());
     }
 
     for caps in ISO8601_DATE_TIME_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date_time = NaiveDateTime::parse_from_str(time, DATETIME_FORMAT).unwrap();
+        let Ok(naive_date_time) = NaiveDateTime::parse_from_str(time, DATETIME_FORMAT) else {
+            continue;
+        };
         let timestamp = naive_date_time.timestamp();
         result = result.replace(time, timestamp.to_string().as_str());
     }
 
     for caps in ISO8601_DATE_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date = NaiveDate::parse_from_str(time, DATE_FORMAT).unwrap();
-        let naive_datetime = naive_date.and_hms_opt(0, 0, 0).unwrap();
+        let Ok(naive_date) = NaiveDate::parse_from_str(time, DATE_FORMAT) else {
+            continue;
+        };
+        let Some(naive_datetime) = naive_date.and_hms_opt(0, 0, 0) else {
+            continue;
+        };
         result = result.replace(time, naive_datetime.timestamp().to_string().as_str());
     }
 
     for caps in SIMPLE_DATE_REGEX.captures_iter(text) {
         let time = &caps["time"];
-        let naive_date = NaiveDate::parse_from_str(time, SIMPLE_DATE_FORMAT).unwrap();
-        let naive_datetime = naive_date.and_hms_opt(0, 0, 0).unwrap();
+        let Ok(naive_date) = NaiveDate::parse_from_str(time, SIMPLE_DATE_FORMAT) else {
+            continue;
+        };
+        let Some(naive_datetime) = naive_date.and_hms_opt(0, 0, 0) else {
+            continue;
+        };
         result = result.replace(time, naive_datetime.timestamp().to_string().as_str());
     }
 
@@ -126,6 +147,30 @@ mod tests {
 
         let filter7 = "created_date > 2021-11-08T07:25:26.125Z";
         assert_eq!(string_date_to_unix(filter7), "created_date > 1636356326");
+    }
+
+    #[test]
+    fn malformed_dates_are_left_alone() {
+        // month 13 / day 45 cannot parse at all, so nothing is rewritten
+        let filter = "created_date > 2020-13-45";
+        assert_eq!(string_date_to_unix(filter), filter);
+
+        // the time is out of range but the date still is: before this change the
+        // whole fragment panicked. The date converts, the broken time is kept.
+        let filter = "created_date > 2020-04-12 99:99:99";
+        assert_eq!(
+            string_date_to_unix(filter),
+            "created_date > 1586649600 99:99:99"
+        );
+    }
+
+    #[test]
+    fn valid_dates_still_convert_around_a_bad_one() {
+        let filter = "created_date > 2020-13-45 AND created_date < 2021-12-09";
+        assert_eq!(
+            string_date_to_unix(filter),
+            "created_date > 2020-13-45 AND created_date < 1639008000"
+        );
     }
 
     #[test]
